@@ -63,7 +63,12 @@ python -m cfr rps [-n ITER] [--matrix standard|biased] [--payoffs 'a,b,c;d,e,f;g
 | `--mode sampled` | Players actually throw moves and learn from what happened. |
 | `--opponent 0.4,0.3,0.3` | Learn against a fixed, non-adapting opponent. Converges to a best response instead of equilibrium. |
 | `--init-regret 0` | Start from zero regret, i.e. uniform, which is already the standard game's equilibrium, so nothing moves. The default seeds small random regrets so the cycling is visible. |
-| `--extensive` | Solve RPS with the generic extensive-form CFR solver instead, to show that it gives the same answer. |
+| `--extensive` | Solve RPS with the generic extensive-form CFR solver instead, to show that it gives the same answer. Takes `--variant` and `--alternating`. |
+
+There are three modes, each with its own flags: self-play (the default; `--mode`,
+`--init-regret`), `--opponent` (no extra flags), and `--extensive`
+(`--variant`, `--alternating`). Passing a flag that the chosen mode would
+ignore is an error rather than a silent no-op.
 
 ### `kuhn`: solve Kuhn poker
 
@@ -123,7 +128,12 @@ python -m cfr eval --alpha 0.25          # the closed-form equilibrium
 ```
 
 Reports the strategy's self-play value, each player's best-response value and
-gain over the game value, and exploitability. A good way to build intuition:
+gain over the game value, and exploitability (the average of the two gains).
+
+Loaded files are checked. An unknown action or a negative probability is an
+error. An infoset whose probabilities don't sum to 1 is renormalized with a
+warning; for example, `{"p": 0.5, "b": 0}` is read as never betting. A
+missing infoset is treated as uniform, also with a warning. A good way to build intuition:
 save a solution, hand-edit the JSON to introduce a leak (for example, make
 `"J:p"` never bet so player 1 never bluffs), and see who profits and how the
 best response exploits it.

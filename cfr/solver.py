@@ -112,8 +112,10 @@ class CFRSolver:
         If True, each iteration does one tree walk *per player*, updating
         only that player's regrets, and the second walk already sees the
         first player's new strategy. If False ("simultaneous updates"), one
-        walk updates both players. CFR+ is defined with alternating updates
-        and always uses them. Alternating usually converges faster.
+        walk updates both players. Alternating usually converges faster.
+        Default (None): True for CFR+, which is defined with alternating
+        updates and requires them; False for the other variants, matching
+        the original papers.
     seed
         RNG seed (only chance-sampling uses randomness).
     """
@@ -127,10 +129,12 @@ class CFRSolver:
     ) -> None:
         if variant not in VARIANTS:
             raise ValueError(f"unknown variant {variant!r}; choose from {VARIANTS}")
+        if alternating is None:
+            alternating = variant == "cfr+"
+        elif variant == "cfr+" and not alternating:
+            raise ValueError("cfr+ requires alternating updates (pass alternating=True or None)")
         self.game = game
         self.variant = variant
-        if variant == "cfr+":
-            alternating = True
         self.alternating = bool(alternating)
         self.rng = random.Random(seed)
         self.nodes: dict[str, InfoSetNode] = {}
@@ -490,17 +494,27 @@ def best_response(game: Game, policy: Policy, br_player: int) -> tuple[float, Po
     return br_value, br_policy
 
 
-def nash_conv(game: Game, policy: Policy) -> float:
+def nash_conv(game: Game, policy: Policy, values: Optional[Sequence[float]] = None) -> float:
     """Sum over players of how much each could gain by deviating to a best
-    response. Zero exactly at a Nash equilibrium."""
-    values = expected_values(game, policy)
+    response. Zero exactly at a Nash equilibrium.
+
+    Pass ``values`` if you already computed ``expected_values(game, policy)``;
+    otherwise it is computed here (one extra walk of the tree).
+    """
+    if values is None:
+        values = expected_values(game, policy)
     return sum(
         best_response(game, policy, p)[0] - values[p] for p in range(game.num_players)
     )
 
 
-def exploitability(game: Game, policy: Policy) -> float:
+def exploitability(game: Game, policy: Policy, values: Optional[Sequence[float]] = None) -> float:
     """NashConv / 2 -- for a two-player zero-sum game, the average amount a
     best-responding opponent wins *above the game value*. Measured in the
-    game's payoff units (chips, for Kuhn poker)."""
-    return nash_conv(game, policy) / game.num_players
+    game's payoff units (chips, for Kuhn poker).
+
+    (Why "above the game value" when NashConv subtracts the profile's own
+    values u_i? In a zero-sum game u_0 + u_1 = 0 = v + (-v), so subtracting
+    either pair from the best-response values gives the same sum.)
+    """
+    return nash_conv(game, policy, values) / game.num_players

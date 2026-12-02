@@ -102,5 +102,52 @@ class KuhnTest(unittest.TestCase):
         self._check_solution(solver.average_policy(), 1e-4)
 
 
+class ApiAndCliTest(unittest.TestCase):
+    def test_cfr_plus_rejects_simultaneous_updates(self):
+        with self.assertRaises(ValueError):
+            CFRSolver(KuhnPoker(), "cfr+", alternating=False)
+        self.assertTrue(CFRSolver(KuhnPoker(), "cfr+").alternating)
+        self.assertFalse(CFRSolver(KuhnPoker(), "vanilla").alternating)
+
+    def test_matching_pennies_2x2(self):
+        game = rps.RPSGame(((1, -1), (-1, 1)))
+        solver = CFRSolver(game, "cfr+")
+        solver.train(1_000)
+        policy = solver.average_policy()
+        self.assertLess(exploitability(game, policy), 1e-3)
+        self.assertAlmostEqual(policy["P0"][0], 0.5, delta=0.01)
+
+    def test_load_policy_renormalizes_hand_edits(self):
+        import contextlib, io, json, os, tempfile
+        from cfr.__main__ import load_policy
+
+        policy = kuhn.nash_policy(1 / 6)
+        policy["J:p"] = {"p": 0.5, "b": 0.0}   # forgot to set "p" to 1
+        del policy["K:b"]                       # and dropped an infoset
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+            json.dump({"policy": policy}, fh)
+        try:
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                loaded = load_policy(fh.name)
+        finally:
+            os.unlink(fh.name)
+        self.assertEqual(loaded["J:p"], {"p": 1.0, "b": 0.0})
+        self.assertNotIn("K:b", loaded)
+        self.assertIn("renormalizing", err.getvalue())
+        self.assertIn("K:b", err.getvalue())
+
+    def test_rps_rejects_ignored_flags(self):
+        import contextlib, io
+        from cfr.__main__ import main
+
+        for argv in (["rps", "--extensive", "--mode", "sampled"],
+                     ["rps", "--opponent", "1,0,0", "--init-regret", "0"],
+                     ["rps", "--variant", "cfr+"]):
+            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    main(argv)
+
+
 if __name__ == "__main__":
     unittest.main()

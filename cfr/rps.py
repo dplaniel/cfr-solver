@@ -258,7 +258,9 @@ class RPSGame(Game):
         return len(state)
 
     def legal_actions(self, state: tuple) -> Sequence[int]:
-        return (0, 1, 2)
+        # Sized from the matrix, so any square zero-sum matrix game works
+        # (e.g. 2x2 Matching Pennies), not just 3x3 RPS.
+        return tuple(range(len(self.matrix)))
 
     def chance_outcomes(self, state: tuple):
         raise AssertionError("RPS has no chance nodes")
@@ -270,7 +272,7 @@ class RPSGame(Game):
         return "P0" if len(state) == 0 else "P1"  # P1 never sees state[0]
 
     def action_name(self, infoset_key: str, action: int) -> str:
-        return ACTIONS[action]
+        return ACTIONS[action] if len(self.matrix) == len(ACTIONS) else f"action {action}"
 
     def describe_infoset(self, infoset_key: str) -> str:
         return {"P0": "Player 0", "P1": "Player 1 (blind to P0)"}[infoset_key]

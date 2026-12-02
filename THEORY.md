@@ -79,12 +79,31 @@ response while the other player stays put. The name comes from Lanctot et
 al. (2017), where it serves as a measure of *Nash convergence*: how far a
 profile is from being an equilibrium.
 
-In a zero-sum game $u_0 + u_1 = 0$, so NashConv is simply
-$\mathrm{BR}_0(\sigma_1) + \mathrm{BR}_1(\sigma_0)$. Each term is at least the
-game value for that player, and the sum is 0 exactly at equilibrium.
+In a zero-sum game $u_0 + u_1 = 0$, so the $u_i$ terms cancel and NashConv
+is simply $\mathrm{BR}_0(\sigma_1) + \mathrm{BR}_1(\sigma_0)$. Each
+best-response value is at least the game value for that player:
+$\mathrm{BR}_0(\sigma_1) \ge v$, because player 0 can always guarantee $v$,
+and likewise $\mathrm{BR}_1(\sigma_0) \ge -v$. So the sum is never negative,
+and it is 0 exactly at equilibrium.
+
 Exploitability is measured in payoff units (chips per hand for Kuhn), and it
-has a concrete meaning: it is the average, over the two seats, of how much a
-perfect opponent who knows your strategy wins above the game value.
+has a concrete meaning. Write the game value in explicitly:
+
+$$
+\text{exploitability}(\sigma)
+= \tfrac12 \Big[ \big(\mathrm{BR}_0(\sigma_1) - v\big) + \big(\mathrm{BR}_1(\sigma_0) - (-v)\big) \Big]
+= \tfrac12 \Big[ \mathrm{BR}_0(\sigma_1) + \mathrm{BR}_1(\sigma_0) \Big].
+$$
+
+The $v$ terms cancel. So exploitability is the average, over the two seats,
+of how much a perfect opponent who knows your strategy wins *above the game
+value*. Each term in the middle expression is what `python -m cfr eval`
+prints per seat as "gain over equilibrium value".
+
+Per seat, that gain is not the same as NashConv's bracketed term
+$\mathrm{BR}_i - u_i(\sigma)$, which measures the gain over the profile's
+*own* self-play value. The two differ whenever $u_0(\sigma) \ne v$, but they
+always have the same sum.
 
 **Code:** `solver.exploitability`, `solver.nash_conv`, `rps.exploitability`.
 
@@ -182,13 +201,20 @@ $$
 
 Payoff is *linear* in the opponent's mixed strategy, so the left sum equals
 $u_0(a, \bar\sigma_1)$. Taking the max over $a$ gives
-$\mathrm{BR}_0(\bar\sigma_1) \le \bar u + \varepsilon$. The same argument for
-player 1, whose payoff is $-u_0$, gives
+$\mathrm{BR}_0(\bar\sigma_1) \le \bar u + \varepsilon$. Maximizing over pure
+actions $a$ is enough here, because some best response is always pure: a
+mixture can never earn more than the best action in it. The same argument
+for player 1, whose payoff is $-u_0$, gives
 $\mathrm{BR}_1(\bar\sigma_0) \le -\bar u + \varepsilon$. Adding the two:
 
 $$
 \text{NashConv}(\bar\sigma) = \mathrm{BR}_0(\bar\sigma_1) + \mathrm{BR}_1(\bar\sigma_0) \le 2\varepsilon .
 $$
+
+Note that $\bar u$ is the average of the payoffs actually obtained round by
+round. That is generally *not* $u_0(\bar\sigma)$, the payoff of the averaged
+strategies playing each other. It doesn't need to be, because $\bar u$
+cancels when the two inequalities are added.
 
 So the profile of **average** strategies is an **$\varepsilon$-equilibrium**:
 a profile within $\varepsilon$ of being an equilibrium, meaning here that its
@@ -223,7 +249,9 @@ This is the most important picture to keep in mind for CFR on poker too.
 (Because uniform play is itself the equilibrium, starting from zero regrets
 would leave both players at uniform forever. `--init-regret 0` demonstrates
 this. By default the code seeds small random regrets so the dynamics are
-visible.)
+visible. The guarantee of section 2.2 is stated for regrets that start at
+zero. Seeding adds a term from the initial values to the bound, but that term
+still vanishes as $T$ grows.)
 
 ### 2.5 Exploiting a fixed opponent vs. finding equilibrium
 
@@ -262,8 +290,11 @@ $$
 u(R) = -p + 2s, \quad u(P) = r - s, \quad u(S) = -2r + p .
 $$
 
-Setting all three equal (each must be 0, the game value) gives $r = s$ and
-$p = 2s$, so $(1/4, 1/2, 1/4)$. Rock being stronger means the opponent must
+Setting all three equal, with $r + p + s = 1$, gives $r = s$ and $p = 2s$,
+so $(1/4, 1/2, 1/4)$, and all three actions earn exactly 0. That had to
+happen. The matrix is **skew-symmetric** ($M^\mathsf{T} = -M$), which means
+both seats face exactly the same game. Neither can have an edge, so the game
+value is 0, and both players have the same equilibrium. Rock being stronger means the opponent must
 guard against it with more Paper. Run `python -m cfr rps --matrix biased` and
 regret matching finds this without being told. The same principle explains
 every mixed frequency in Kuhn poker (section 5.3).
@@ -515,6 +546,15 @@ Leaving out this weighting is a classic CFR bug.
 
 **Code:** `node.strategy_sum[i] += self._avg_weight * own_reach * sigma[i]`.
 
+**Connecting the formula to the code.** The formula adds one term per
+infoset per iteration. The code adds a term at every *history* it visits.
+Since every $h \in I$ has the same own reach $\pi_i(I)$, a vanilla iteration
+adds the formula's term $|I|$ times, where $|I|$ is the number of histories
+in $I$. $|I|$ is the same every iteration, so it is a constant factor, and
+`normalize` removes it. With chance sampling, $I$ is visited on a given
+iteration with probability $\sum_{h \in I} \pi_c(h)$. That is also constant
+across iterations, so the same reasoning holds in expectation.
+
 ### 4.5 Implementation details that are easy to get wrong
 
 These are all handled in `solver.py` and commented there.
@@ -536,8 +576,13 @@ These are all handled in `solver.py` and commented there.
    visited yet. The policy-evaluation helpers treat it as uniform
    (`policy_probs`).
 5. **Pruning (not implemented, for clarity).** If $\pi_{-i}(h) = 0$, no regret
-   below $h$ changes for player $i$, so that subtree can be skipped when
-   updating $i$. Large solvers rely heavily on this, including in the
+   below $h$ changes for player $i$, so the subtree can be skipped *as far as
+   regrets are concerned*. But in this code the walk also accumulates
+   `strategy_sum`, which is weighted by $\pi_i$, not $\pi_{-i}$. Skipping a
+   subtree where $\pi_{-i}(h) = 0$ but $\pi_i(h) > 0$ would silently drop
+   those contributions and bias the average strategy. Correct pruning either
+   skips only when both reaches are 0, or updates `strategy_sum` in a
+   separate pass. Large solvers rely heavily on pruning, including in the
    stronger form of *regret-based pruning*: temporarily skipping actions
    whose regret is so negative that regret matching won't choose them for
    many iterations.
@@ -645,6 +690,25 @@ as folding. What has to be right is the **ratio of value bets to bluffs**,
 not the overall bluffing frequency. That is a real poker lesson. Similarly,
 player 0's Queen-calling frequency $\alpha + 1/3$ is what keeps player 1's
 Jack bluff indifferent given how many Kings player 0 checks.
+
+**Why $\alpha \le 1/3$.** Every frequency must be a probability. Player 0
+bets the King with probability $3\alpha$, so $3\alpha \le 1$. (The other
+constraint, $\alpha + 1/3 \le 1$, is looser.)
+
+**Why player 0 may mix with the King at all.** Mixing requires that betting
+and checking the King earn the same. Holding K, player 0 faces J or Q with
+probability ½ each:
+
+* *Bet.* The Jack always folds (+1). The Queen calls ⅓ of the time (+2) and
+  folds ⅔ (+1), averaging $4/3$. Total: $\tfrac12 \cdot 1 + \tfrac12 \cdot \tfrac43 = \tfrac76$.
+* *Check.* The Jack bluffs ⅓ of the time, and player 0 calls (+2); otherwise
+  it checks and loses the showdown (+1), averaging $4/3$. The Queen always
+  checks behind (+1). Total: $\tfrac12 \cdot \tfrac43 + \tfrac12 \cdot 1 = \tfrac76$.
+
+Both earn $7/6$, so player 0 is indifferent. Player 1's two ⅓ frequencies
+each do double duty: they keep player 0's Queen and Jack decisions
+indifferent, and together they make slow-playing the King exactly as good
+as betting it.
 
 ### 5.4 What the solver shows
 
@@ -770,7 +834,19 @@ weighting**. There are three main schemes:
   information without hand-made abstraction.
 
 Exercise: implement DCFR in `_commit` and `_avg_weight`. It takes about five
-lines.
+lines. Two implementation notes:
+
+* **When to discount regrets.** Implementations differ on whether iteration
+  $t$'s own new regret is discounted along with the old total. Here the
+  natural choice is in `_commit`: add `pending_regret` first, then apply the
+  discount to the total. The alternative changes little in practice. For
+  Linear CFR, where both regret signs get the same discount, the two orders
+  differ only by an overall scale factor, which regret matching ignores.
+* **Strategy sum.** Multiplying the strategy sum by $(t/(t+1))^\gamma$ every
+  iteration leaves iteration $s$'s contribution weighted in proportion to
+  $s^\gamma$. So `_avg_weight = t ** gamma` gives the same average after
+  normalization, without touching the sum. Multiplying is preferred in
+  large runs only because $t^\gamma$ can overflow.
 
 ---
 
@@ -821,8 +897,9 @@ What changes is how the game is represented and how much of it is visited:
    current subgame more finely during play. Safe re-solving techniques keep
    the refined strategy from becoming more exploitable than the blueprint.
    Examples:
-   * Libratus (Brown and Sandholm, 2017) beat top professionals at heads-up
-     no-limit using a blueprint plus nested subgame solving.
+   * Libratus (Brown and Sandholm, 2018; the match was played in January
+     2017) beat top professionals at heads-up no-limit using a blueprint
+     plus nested subgame solving.
    * DeepStack (Moravčík et al., 2017) re-solves at every decision with
      depth-limited CFR, using neural networks to estimate counterfactual
      values beyond the depth limit.
@@ -839,8 +916,15 @@ What changes is how the game is represented and how much of it is visited:
 6. **More than two players.** The guarantees in sections 2.3 and 4.2 are for
    two-player zero-sum games. With three or more players, CFR still
    minimizes each player's regret, but the average need not be a Nash
-   equilibrium, and an equilibrium no longer guarantees a non-negative
-   result. Pluribus works well empirically without that guarantee.
+   equilibrium. Even an exact equilibrium loses the security property of
+   section 1.1. In two-player zero-sum games, all equilibria have the same
+   value, and playing your half of *any* of them guarantees that value no
+   matter what the opponent does. (The value can still be negative, like
+   Kuhn's $-1/18$ for player 0.) With more players, different equilibria
+   can give you different payoffs. And playing your part of one guarantees
+   nothing if the others play a different equilibrium or, implicitly,
+   coordinate against you. Pluribus works well empirically without that
+   guarantee.
 
 ---
 
@@ -878,6 +962,17 @@ What changes is how the game is represented and how much of it is visited:
 4. Implement **external sampling MCCFR** as a fourth variant. Hint: at the
    opponent's nodes, sample one action from $\sigma^t$; at the updating
    player's nodes, walk all actions; at chance nodes, sample.
+   *Watch out for the average strategy.* Don't keep the current
+   `strategy_sum += own_reach * sigma` update at the updating player's nodes.
+   Under external sampling, whether those nodes are visited at all depends on
+   the sampled opponent and chance actions, so the sum would be biased by
+   $\pi_{-i}$. The standard fix (Lanctot et al., 2009) is to update the
+   average strategy at the *opponent's* nodes instead, adding `sigma` with
+   no reach weight. In player $i$'s walk, a node $h$ of opponent $j$ is
+   reached with probability $\pi_c(h)\,\pi_j(h)$, because all of player
+   $i$'s own actions are walked. That is the opponent's own reach $\pi_j$,
+   times a chance factor, so the sampling itself supplies the weighting
+   section 4.4 asks for.
 5. Implement **DCFR** (section 6.4).
 6. Add **Leduc hold'em** as a new `Game`: a 6-card deck (two suits of J, Q,
    K), two betting rounds, a public card and raises. The solver should run
@@ -910,7 +1005,8 @@ What changes is how the game is represented and how much of it is visited:
   D. Silver and T. Graepel. *A unified game-theoretic approach to multiagent
   reinforcement learning.* NeurIPS 2017. (NashConv.)
 * N. Brown and T. Sandholm. *Superhuman AI for heads-up no-limit poker:
-  Libratus beats top professionals.* Science, 2018.
+  Libratus beats top professionals.* Science, 2018. (The match was played in
+  January 2017.)
 * N. Brown and T. Sandholm. *Solving imperfect-information games via
   discounted regret minimization.* AAAI 2019. (Linear CFR / DCFR.)
 * N. Brown, A. Lerer, S. Gross and T. Sandholm. *Deep counterfactual regret

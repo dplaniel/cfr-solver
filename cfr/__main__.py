@@ -58,11 +58,17 @@ def cmd_rps(args: argparse.Namespace) -> None:
 
     log_every = args.log_every or max(1, args.iterations // 10)
 
+    # Options left unset on the command line are None so that main() can tell
+    # which flags were actually passed; fill in the real defaults here.
+    mode = args.mode or "expected"
+    init_regret = 1.0 if args.init_regret is None else args.init_regret
+    variant = args.variant or "vanilla"
+
     if args.extensive:
         # Same game through the generic extensive-form CFR solver.
         game = rps_mod.RPSGame(matrix)
-        solver = CFRSolver(game, variant=args.variant, alternating=args.alternating, seed=args.seed)
-        print(f"Generic CFR solver, variant={args.variant}, alternating={solver.alternating}")
+        solver = CFRSolver(game, variant=variant, alternating=args.alternating, seed=args.seed)
+        print(f"Generic CFR solver, variant={variant}, alternating={solver.alternating}")
         if label == "standard":
             print("(Starting from uniform = the equilibrium, so expect no movement at all.)")
         def report(s: CFRSolver) -> None:
@@ -83,10 +89,10 @@ def cmd_rps(args: argparse.Namespace) -> None:
               + ", ".join(f"{a} {p:.4f}" for a, p in zip(rps_mod.ACTIONS, learner.average_strategy())))
         return
 
-    print(f"Self-play regret matching, mode={args.mode}, {args.iterations} iterations")
+    print(f"Self-play regret matching, mode={mode}, {args.iterations} iterations")
     print("Watch the CURRENT strategy wander while the AVERAGE settles down.\n")
     p0, p1, _ = rps_mod.self_play(
-        matrix, args.iterations, args.mode, args.seed, args.init_regret, log_every
+        matrix, args.iterations, mode, args.seed, init_regret, log_every
     )
     avg0, avg1 = p0.average_strategy(), p1.average_strategy()
     print()
@@ -158,8 +164,9 @@ def cmd_kuhn(args: argparse.Namespace) -> None:
 
     def report(s: CFRSolver) -> None:
         policy = s.average_policy()
-        expl = exploitability(game, policy)
-        value = expected_values(game, policy)[0]
+        values = expected_values(game, policy)
+        expl = exploitability(game, policy, values)  # reuse values: one fewer tree walk
+        value = values[0]
         elapsed = time.perf_counter() - start
         csv_rows.append((s.iteration, expl, value, elapsed))
         print(f"{s.iteration:>9}  {expl:>14.8f}  {value:>10.6f}  {elapsed:>8.2f}")
@@ -207,10 +214,52 @@ def save_policy(path: str, policy: Policy, meta: dict) -> None:
         json.dump({"meta": meta, "policy": policy}, fh, indent=2)
 
 
+def warn(message: str) -> None:
+    print(f"warning: {message}", file=sys.stderr)
+
+
 def load_policy(path: str) -> Policy:
+    """Load a Kuhn strategy from JSON and check that it is a valid strategy.
+
+    Hand-edited files are easy to get subtly wrong -- e.g. setting "b" to 0
+    but forgetting to set "p" to 1. Evaluating such a file as-is would
+    silently compute values for something that is not a probability
+    distribution. So: unknown actions and negative probabilities are errors,
+    and distributions that don't sum to 1 are renormalized with a warning.
+    """
     with open(path) as fh:
         data = json.load(fh)
-    return data.get("policy", data)
+    raw = data.get("policy", data)
+    legal = (kuhn_mod.PASS, kuhn_mod.BET)
+    known = kuhn_mod.infoset_order()
+
+    def fail(message: str) -> None:
+        sys.exit(f"error: {path}: {message}")
+
+    policy: Policy = {}
+    for key, dist in raw.items():
+        if key not in known:
+            warn(f"unknown infoset {key!r} ignored (keys look like 'Q:pb')")
+            continue
+        if not isinstance(dist, dict):
+            fail(f"infoset {key!r}: expected an object like {{\"p\": 0.7, \"b\": 0.3}}")
+        extra = sorted(set(dist) - set(legal))
+        if extra:
+            fail(f"infoset {key!r}: unknown action(s) {extra}; actions are 'p' and 'b'")
+        probs = [dist.get(a, 0.0) for a in legal]
+        if any(not isinstance(p, (int, float)) or p < 0 for p in probs):
+            fail(f"infoset {key!r}: probabilities must be non-negative numbers")
+        total = sum(probs)
+        if total <= 0:
+            fail(f"infoset {key!r}: probabilities sum to 0")
+        if abs(total - 1.0) > 1e-6:
+            warn(f"infoset {key!r}: probabilities sum to {total:g}, renormalizing")
+        policy[key] = {a: p / total for a, p in zip(legal, probs)}
+
+    missing = [k for k in known if k not in policy]
+    if missing:
+        warn(f"infosets missing from {path}, treated as uniform: {', '.join(missing)}")
+    return policy
 
 
 def cmd_compare(args: argparse.Namespace) -> None:
@@ -261,13 +310,20 @@ def cmd_eval(args: argparse.Namespace) -> None:
     print_policy(game, policy, order, "Strategy")
     values = expected_values(game, policy)
     print(f"\nValue for P0 when both seats play this strategy: {values[0]:+.6f}  (equilibrium: -1/18 = {kuhn_mod.GAME_VALUE:+.6f})")
+    gains = []
     for player in (0, 1):
         val, br = best_response(game, policy, player)
+        # Gain over the EQUILIBRIUM value v (not over this profile's own
+        # self-play value). In a zero-sum game the v's cancel when the two
+        # seats are added, so the average of these gains is exactly the
+        # exploitability (THEORY.md section 1.2).
+        eq_value = kuhn_mod.GAME_VALUE if player == 0 else -kuhn_mod.GAME_VALUE
+        gains.append(val - eq_value)
         print(f"Best response for P{player}: wins {val:+.6f}/hand "
-              f"(gain over equilibrium value: {val - (kuhn_mod.GAME_VALUE if player == 0 else -kuhn_mod.GAME_VALUE):+.6f})")
+              f"(gain over equilibrium value: {gains[-1]:+.6f})")
         if args.show_br:
             print_policy(game, br, [k for k in order if k in br], f"Best response for P{player}")
-    print(f"Exploitability: {exploitability(game, policy):.8f} chips/hand")
+    print(f"Exploitability (average of the two gains): {sum(gains) / 2:.8f} chips/hand")
 
 
 def cmd_play(args: argparse.Namespace) -> None:
@@ -348,16 +404,22 @@ def build_parser() -> argparse.ArgumentParser:
                    help="built-in payoff matrix (biased: Rock beats Scissors for 2)")
     p.add_argument("--payoffs", type=parse_matrix, metavar="'a,b,c;d,e,f;g,h,i'",
                    help="custom 3x3 payoff matrix for P0 (rows R,P,S)")
-    p.add_argument("--mode", choices=("expected", "sampled"), default="expected",
-                   help="exact expected-value updates, or learn from sampled play")
+    # Several defaults below are None so main() can detect flags that would be
+    # silently ignored in the chosen mode; cmd_rps fills in the real defaults.
+    p.add_argument("--mode", choices=("expected", "sampled"), default=None,
+                   help="self-play only: exact expected-value updates (default), "
+                        "or learn from sampled play")
     p.add_argument("--opponent", type=parse_triple, metavar="R,P,S",
                    help="learn against a fixed opponent mix instead of self-play")
-    p.add_argument("--init-regret", type=float, default=1.0,
-                   help="scale of random initial regrets in expected mode (0 = start at uniform)")
+    p.add_argument("--init-regret", type=float, default=None,
+                   help="self-play, expected mode only: scale of random initial regrets "
+                        "(default 1.0; 0 = start at uniform)")
     p.add_argument("--extensive", action="store_true",
                    help="solve with the generic extensive-form CFR solver instead")
-    p.add_argument("--variant", choices=variants, default="vanilla", help="with --extensive")
-    p.add_argument("--alternating", action="store_true", help="with --extensive")
+    p.add_argument("--variant", choices=variants, default=None,
+                   help="with --extensive (default vanilla)")
+    p.add_argument("--alternating", action="store_true", default=None,
+                   help="with --extensive (always on for cfr+)")
     p.add_argument("--log-every", type=int, default=0)
     p.add_argument("--seed", type=int, default=0)
     p.set_defaults(func=cmd_rps)
@@ -365,8 +427,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("kuhn", help="solve Kuhn poker")
     p.add_argument("-n", "--iterations", type=int, default=10_000)
     p.add_argument("--variant", choices=variants, default="vanilla")
-    p.add_argument("--alternating", action="store_true",
-                   help="alternating updates (always on for cfr+)")
+    p.add_argument("--alternating", action="store_true", default=None,
+                   help="alternating updates (default off; always on for cfr+)")
     p.add_argument("--log-every", type=int, default=0)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--show-current", action="store_true", help="also print the last-iterate strategy")
@@ -398,8 +460,41 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def check_rps_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """RPS has three modes (self-play, vs fixed opponent, extensive-form CFR),
+    each using a different subset of flags. Refuse combinations that would
+    otherwise be silently ignored."""
+    if args.extensive:
+        mode_name, unused = "--extensive", [
+            ("--opponent", args.opponent is not None),
+            ("--mode", args.mode is not None),
+            ("--init-regret", args.init_regret is not None),
+        ]
+    elif args.opponent is not None:
+        mode_name, unused = "--opponent", [
+            ("--mode", args.mode is not None),
+            ("--init-regret", args.init_regret is not None),
+            ("--variant", args.variant is not None),
+            ("--alternating", args.alternating is not None),
+        ]
+    else:
+        mode_name, unused = "self-play", [
+            ("--variant", args.variant is not None),
+            ("--alternating", args.alternating is not None),
+        ]
+        if args.mode == "sampled" and args.init_regret is not None:
+            unused.append(("--init-regret", True))
+    ignored = [flag for flag, used in unused if used]
+    if ignored:
+        parser.error(f"{', '.join(ignored)} cannot be used in {mode_name} mode "
+                     "(see 'python -m cfr rps -h')")
+
+
 def main(argv: Optional[list[str]] = None) -> None:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "rps":
+        check_rps_flags(parser, args)
     args.func(args)
 
 

@@ -25,15 +25,26 @@ the matching command from the README and look at the numbers.
 ### 1.1 Two-player zero-sum games and Nash equilibrium
 
 Both games here are **two-player zero-sum**: whatever one player wins, the
-other loses. A **strategy** for player $i$, written $\sigma_i$, says how to act
-in every situation, possibly at random. A **strategy profile**
-$\sigma = (\sigma_0, \sigma_1)$ gives both players' strategies, and $u_i(\sigma)$
-is player $i$'s expected payoff when both follow it.
+other loses. Players are numbered 0 and 1, and $i$ stands for either one. A
+**strategy** for player $i$, written $\sigma_i$ (sigma), says how to act in
+every situation, possibly at random. A **pure** strategy always picks one
+definite action. A **mixed** strategy is a probability distribution over
+actions, such as "Rock ⅓, Paper ⅓, Scissors ⅓". A **strategy profile**
+$\sigma = (\sigma_0, \sigma_1)$ gives both players' strategies, and
+$u_i(\sigma)$ is player $i$'s **expected payoff** (average winnings; $u$
+stands for "utility") when both follow it.
 
-A **best response** to the opponent's strategy $\sigma_{-i}$ is a strategy that
-maximizes your payoff against it:
+The subscript $-i$ means "everyone except $i$". With two players,
+$\sigma_{-i}$ is simply the opponent's strategy, and
+$u_i(\sigma_i', \sigma_{-i})$ is $i$'s payoff from playing some strategy
+$\sigma_i'$ while the opponent sticks to $\sigma_{-i}$. A **best response**
+to $\sigma_{-i}$ is a strategy that maximizes $i$'s payoff against it. We
+write $\mathrm{BR}_i(\sigma_{-i})$ for the *payoff* a best response achieves
+(a number, not a strategy):
 
-$$ \mathrm{BR}_i(\sigma_{-i}) = \max_{\sigma_i'} u_i(\sigma_i', \sigma_{-i}). $$
+$$ \mathrm{BR}_i(\sigma_{-i}) = \max_{\sigma_i'} u_i(\sigma_i', \sigma_{-i}), $$
+
+where the max is over every strategy $\sigma_i'$ available to player $i$.
 
 A **Nash equilibrium** is a profile where each player is already best
 responding: nobody gains by switching unilaterally.
@@ -63,6 +74,11 @@ $$
 \text{exploitability}(\sigma) = \tfrac{1}{2}\,\text{NashConv}(\sigma).
 $$
 
+Each bracketed term is how much player $i$ could gain by switching to a best
+response while the other player stays put. The name comes from Lanctot et
+al. (2017), where it serves as a measure of *Nash convergence*: how far a
+profile is from being an equilibrium.
+
 In a zero-sum game $u_0 + u_1 = 0$, so NashConv is simply
 $\mathrm{BR}_0(\sigma_1) + \mathrm{BR}_1(\sigma_0)$. Each term is at least the
 game value for that player, and the sum is 0 exactly at equilibrium.
@@ -77,16 +93,22 @@ for the textbook equilibrium. Section 5.4 shows what happens when you break it.
 
 ### 1.3 Why not just solve a linear program?
 
-You can. Small zero-sum games are solved exactly by linear programming, and
-for extensive-form games the *sequence-form LP* (Koller, Megiddo and von
-Stengel, 1994) does it in size linear in the game tree. The trouble is scale.
-LP solvers need memory far beyond the tree itself, and they return nothing
-useful until they finish. CFR has three practical advantages:
+You can. Small zero-sum games are solved exactly by linear programming (LP),
+a standard technique for optimizing a linear objective under linear
+constraints. For games played over several moves, the *sequence-form LP*
+(Koller, Megiddo and von Stengel, 1994) does it in size linear in the
+**game tree**, the branching diagram of every possible sequence of moves.
+(Section 4.4 explains the sequence form.) The trouble is scale. LP solvers
+need memory far beyond the tree itself, and they return nothing useful until
+they finish. CFR has three practical advantages:
 
-* It needs memory only proportional to the number of (infoset, action) pairs.
+* It needs memory only proportional to the number of (infoset, action)
+  pairs. An *infoset* (information set, section 3.1) is a decision point as
+  the acting player sees it.
 * It is *anytime*: you can stop after any iteration and use the current
   average strategy.
-* It accepts sampling, abstraction and neural approximation naturally.
+* It accepts sampling (section 6.3), abstraction (section 7) and neural
+  approximation (section 6.4) naturally.
 
 ---
 
@@ -94,20 +116,26 @@ useful until they finish. CFR has three practical advantages:
 
 ### 2.1 Regret
 
-Suppose a player plays the game repeatedly, using strategy $\sigma_i^t$ in
-round $t$. The **regret** for not having always played action $a$ is
+Suppose player $i$ plays the game repeatedly for $T$ rounds, numbered
+$t = 1, \dots, T$, using mixed strategy $\sigma_i^t$ in round $t$. (Here and
+throughout, a superscript $t$ or $T$ is a round number, not a power.) The
+**regret** for not having always played action $a$ is
 
 $$
 R_i^T(a) = \sum_{t=1}^{T} \Big[ u_i(a, \sigma_{-i}^t) - u_i(\sigma_i^t, \sigma_{-i}^t) \Big].
 $$
 
-In words, it is how much more you'd have won by playing $a$ every round, with
+Here $u_i(a, \sigma_{-i}^t)$ is the payoff of playing action $a$ for certain
+against the opponent's round-$t$ strategy. In words, the regret is how much more you'd have won by playing $a$ every round, with
 the opponent's play held as it actually was. The player's overall regret is
 $R_i^T = \max_a R_i^T(a)$.
 
 ### 2.2 The regret-matching rule
 
-Hart and Mas-Colell (2000) proposed the following rule:
+Let $A$ be the set of actions available to the player, and $|A|$ the number
+of them: $A = \{\text{Rock}, \text{Paper}, \text{Scissors}\}$ and $|A| = 3$ in
+RPS. Hart and Mas-Colell (2000) proposed the following rule for choosing the
+strategy $\sigma_i^{T+1}$ for the next round:
 
 $$
 \sigma_i^{T+1}(a) =
@@ -118,6 +146,11 @@ $$
 \qquad\text{where } x^+ = \max(x, 0).
 $$
 
+$R_i^{T,+}(a)$ is the positive part of the regret, and $b$ in the
+denominator runs over all actions. In words: play each action in proportion
+to its positive regret, or uniformly (probability $1/|A|$ each) if no action
+has positive regret.
+
 **Code:** `regret_matching.regret_matching`. It is about ten lines and it is
 the engine of everything else.
 
@@ -127,17 +160,21 @@ $$
 \frac{R_i^T}{T} \le \frac{\Delta \sqrt{|A|}}{\sqrt{T}} \xrightarrow{T\to\infty} 0,
 $$
 
-where $\Delta$ is the range of payoffs. Average regret vanishes like
-$1/\sqrt{T}$.
+where $\Delta$ (delta) is the range of payoffs: the largest possible payoff
+minus the smallest, so 2 in standard RPS (from −1 to +1). Average regret
+vanishes like $1/\sqrt{T}$. More actions slow it down, but only by the factor
+$\sqrt{|A|}$.
 
 ### 2.3 From "no regret" to "Nash equilibrium" (the folk theorem)
 
 This short argument explains why CFR works at all.
 
-Suppose both players have average regret at most $\varepsilon$. Let
-$\bar\sigma_i = \frac1T \sum_t \sigma_i^t$ be their **average** strategies, and
-let $\bar u = \frac1T \sum_t u_0(\sigma^t)$ be player 0's average payoff over
-the rounds. For player 0 and any action $a$:
+Suppose both players have average regret $R_i^T / T$ at most some small
+number $\varepsilon$ (epsilon). Let $\bar\sigma_i = \frac1T \sum_t \sigma_i^t$
+be their **average** strategies (a bar means an average over rounds). Let
+$\sigma^t = (\sigma_0^t, \sigma_1^t)$ be the profile played in round $t$, and
+$\bar u = \frac1T \sum_t u_0(\sigma^t)$ player 0's average payoff over the
+rounds. For player 0 and any action $a$:
 
 $$
 \frac1T \sum_t u_0(a, \sigma_1^t) \;-\; \bar u \;\le\; \varepsilon .
@@ -153,8 +190,10 @@ $$
 \text{NashConv}(\bar\sigma) = \mathrm{BR}_0(\bar\sigma_1) + \mathrm{BR}_1(\bar\sigma_0) \le 2\varepsilon .
 $$
 
-So the profile of **average** strategies is an $\varepsilon$-equilibrium,
-i.e. its exploitability is at most $\varepsilon$. Two things to take away:
+So the profile of **average** strategies is an **$\varepsilon$-equilibrium**:
+a profile within $\varepsilon$ of being an equilibrium, meaning here that its
+exploitability is at most $\varepsilon$. (Some papers measure the distance with
+NashConv instead, which differs by a factor of 2.) Two things to take away:
 
 1. **The output is the average strategy, not the latest one.** Section 2.4
    shows that the latest one can be far from equilibrium.
@@ -202,18 +241,22 @@ about "exploitative adjustments" off a solver baseline, they mean the
 
 ### 2.6 A less obvious equilibrium: biased RPS and the indifference principle
 
-`--matrix biased` makes Rock-beats-Scissors pay 2 instead of 1:
+`--matrix biased` makes Rock-beats-Scissors pay 2 instead of 1. Written as a
+**payoff matrix** $M$, where entry $M_{jk}$ is player 0's payoff when player 0
+plays move $j$ and player 1 plays move $k$ (player 1 gets the negative):
 
 $$
-A = \begin{pmatrix} 0 & -1 & 2 \\ 1 & 0 & -1 \\ -2 & 1 & 0 \end{pmatrix}
+M = \begin{pmatrix} 0 & -1 & 2 \\ 1 & 0 & -1 \\ -2 & 1 & 0 \end{pmatrix}
 \quad(\text{rows: P0 plays R, P, S; columns: P1 plays R, P, S}).
 $$
 
 The equilibrium is **(1/4, 1/2, 1/4)**. Making Rock more rewarding makes
-*Paper* the most played move. Here is why. In a fully mixed equilibrium every
-action you play must earn the same against the opponent's mix; if one earned
-more, you'd play only that one. This is the **indifference principle**. If
-the opponent plays $(r, p, s)$:
+*Paper* the most played move. Here is why. In a **fully mixed** equilibrium,
+where every action is played with some positive probability, all actions must
+earn the same against the opponent's mix; if one earned more, you'd play only
+that one. This is the **indifference principle**. If the opponent plays Rock,
+Paper and Scissors with probabilities $r$, $p$ and $s$, your three actions
+earn:
 
 $$
 u(R) = -p + 2s, \quad u(P) = r - s, \quad u(S) = -2r + p .
@@ -231,9 +274,11 @@ every mixed frequency in Kuhn poker (section 5.3).
 opponent's full mixed strategy. That is what CFR does ("full-width"
 evaluation). `--mode sampled` has each player actually throw a move and
 computes regret against the opponent's *realized* move ("I threw Rock, they
-threw Paper; Scissors would have won"). The sampled regrets are unbiased
-estimates of the expected ones, so the method still converges, just more
-noisily. This is the seed of Monte Carlo CFR (section 6.3).
+threw Paper; Scissors would have won"). The sampled regrets are **unbiased**
+estimates of the expected ones: any single sample is off, but on average they
+equal the exact values. So the method still converges, just more noisily.
+This is the seed of Monte Carlo CFR (section 6.3); "Monte Carlo" refers to
+any method based on random sampling.
 
 ---
 
@@ -244,19 +289,26 @@ noisily. This is the seed of Monte Carlo CFR (section 6.3).
 Poker is played over time with private cards. The standard model is the
 **extensive-form game**:
 
-* **Histories** $h \in H$: sequences of actions from the start, *including*
-  chance's actions (the deal). $Z \subset H$ are the **terminal histories**.
+* **Histories** $h$: sequences of actions from the start, *including*
+  chance's actions (the deal). $H$ is the set of all histories.
+  $h \cdot a$ is history $h$ followed by action $a$. If the game passes
+  through $h$ on the way to $h'$ ($h$ is a prefix of $h'$), we write
+  $h \sqsubseteq h'$, or equivalently $h' \sqsupseteq h$.
+* **Terminal histories** $z \in Z$ are those where the game has ended;
+  $Z \subset H$.
 * A **player function** $P(h)$ says who acts at $h$: player 0, player 1, or
   **chance** $c$, which plays a fixed known distribution $\sigma_c$.
-* **Utilities** $u_i(z)$ at terminal histories.
-* **Information sets** $I \in \mathcal{I}_i$ partition player $i$'s histories
-  into groups $i$ cannot tell apart. Actions $A(I)$ must be the same for all
-  $h \in I$.
+* **Utilities** $u_i(z)$: player $i$'s payoff at terminal history $z$.
+* **Information sets** $I$ partition player $i$'s histories into groups $i$
+  cannot tell apart. $\mathcal{I}_i$ is the collection of all of player $i$'s
+  information sets. $A(I)$ is the set of actions available at $I$, which must
+  be the same for all $h \in I$.
 * **Perfect recall**: players never forget their own past actions or what
   they knew. Poker has it, and CFR's guarantees assume it.
 * A **behavioral strategy** $\sigma_i$ gives a distribution $\sigma_i(I)$ over
-  $A(I)$ for every $I \in \mathcal{I}_i$. A strategy can depend on the
-  infoset, never on the hidden history.
+  $A(I)$ for every $I \in \mathcal{I}_i$; $\sigma_i(I)(a)$ is the probability
+  it puts on action $a$. A strategy can depend on the infoset, never on the
+  hidden history.
 
 **Code:** `game.Game` is exactly this list. `infoset_key` is where hidden
 information is defined. In Kuhn it is `f"{my_card}:{history}"`, which leaves
@@ -274,9 +326,16 @@ $$
 \pi^\sigma(h) = \pi_c(h)\;\pi_0^\sigma(h)\;\pi_1^\sigma(h).
 $$
 
+$\pi_c(h)$ is **chance's contribution**, the probability of the cards dealt.
 $\pi_i^\sigma(h)$ is **player $i$'s own contribution**. $\pi_{-i}^\sigma(h)$
-is **everyone else's**, including chance. That split is what makes CFR
-"counterfactual".
+is **everyone else's**, including chance; with two players,
+$\pi_{-0} = \pi_c\,\pi_1$. The superscript $\sigma$ shows which profile the
+probabilities come from, and is often dropped when that's clear. That split
+is what makes CFR "counterfactual".
+
+For an information set, perfect recall means every $h \in I$ was reached by
+the same sequence of player $i$'s own actions. So $\pi_i(h)$ is the same for
+all of them, and we write it $\pi_i(I)$: **player $i$'s own reach of $I$**.
 
 **Code:** in `CFRSolver._traverse`, `reach[p]` is $\pi_p$ and `chance_reach`
 is $\pi_c$. Taking action $a$ multiplies only the acting player's entry:
@@ -313,8 +372,9 @@ $$
 v_i(\sigma, I) = \sum_{h \in I} \pi_{-i}^\sigma(h) \sum_{z \in Z,\; z \sqsupseteq h} \pi^\sigma(h, z)\, u_i(z),
 $$
 
-where $\pi^\sigma(h, z)$ is the probability of going from $h$ to $z$. The
-action value $v_i(\sigma, I, a)$ is the same quantity when $i$ plays $a$ at
+The inner sum runs over the terminal histories $z$ that pass through $h$, and
+$\pi^\sigma(h, z)$ is the probability of going from $h$ to $z$. The action
+value $v_i(\sigma, I, a)$ is the same quantity when $i$ plays $a$ at
 $I$ and follows $\sigma$ afterwards.
 
 *Why "counterfactual"?* Each history is weighted by $\pi_{-i}$, the
@@ -340,11 +400,16 @@ weights $\pi_{-i}(h)$ for $h \in I$ are what poker players call the
 
 ### 4.2 Counterfactual regret and the key theorem
 
-The **immediate counterfactual regret** at $I$ is
+The **immediate counterfactual regret** at $I$ ("imm" for immediate) is
 
 $$
 R_{i,\text{imm}}^T(I, a) = \sum_{t=1}^T \Big[ v_i(\sigma^t, I, a) - v_i(\sigma^t, I) \Big].
 $$
+
+It is ordinary regret (section 2.1) with payoffs replaced by counterfactual
+values. As before, $R^{T,+}$ denotes its positive part, and $R_i^T$ below is
+player $i$'s overall regret against the best whole-game strategy in
+hindsight.
 
 **Theorem (Zinkevich, Johanson, Bowling and Piccione, 2007).** Player $i$'s
 overall regret, measured over whole-game strategies, is at most the sum of
@@ -368,7 +433,8 @@ $$
 \frac{R_i^T}{T} \le \frac{\Delta\, |\mathcal{I}_i| \sqrt{|A_{\max}|}}{\sqrt{T}} \to 0,
 $$
 
-and by the folk theorem (2.3) the average strategy profile converges to a
+where $|\mathcal{I}_i|$ is the number of player $i$'s information sets and
+$|A_{\max}|$ is the largest number of actions at any of them. By the folk theorem (2.3) the average strategy profile converges to a
 Nash equilibrium. That is the whole algorithm.
 
 ### 4.3 The algorithm
@@ -380,7 +446,7 @@ for t = 1 .. T:
 
         WALK(h, reach, chance_reach):
             if h is terminal:      return u(h)
-            if h is chance:        return  Σ_o p(o) · WALK(h·o, reach, chance_reach·p(o))
+            if h is chance:        return  Σ_o prob(o) · WALK(h·o, reach, chance_reach·prob(o))
             I  = infoset(h);  p = player(h);  σ = σ_t(I)
             for each action a:
                 v[a] = WALK(h·a, reach with reach[p] *= σ(a), chance_reach)
@@ -398,6 +464,22 @@ for t = 1 .. T:
 output: average strategy  σ̄(I) = normalize(strategy_sum[I])
 ```
 
+Reading the pseudocode:
+
+* `u(h)`, `v[a]` and `v_σ` are *vectors* with one payoff per player;
+  `v[a][p]` is player p's entry.
+* `σ_t` is $\sigma^t$, the current strategy in iteration $t$.
+* `o` ranges over chance outcomes (the possible deals), with probability
+  `prob(o)`.
+* `cf` is the counterfactual reach $\pi_{-p}(h)$.
+* `regret_sum`, `pending_regret` and `strategy_sum` are tables with one
+  entry per (infoset, action): cumulative regret, regret gathered during the
+  current walk but not yet added (section 4.5), and the running sum for the
+  average strategy (section 4.4).
+* `normalize` scales a list of non-negative numbers so they sum to 1.
+* **Simultaneous** updates change both players' regrets in a single walk.
+  **Alternating** updates do one walk per player (section 6.1).
+
 The walk returns plain expected values $v(h)$ (not reach-weighted).
 Multiplying by `cf` at the infoset turns them into counterfactual values, and
 summing over every $h \in I$ visited during the walk gives exactly
@@ -411,6 +493,11 @@ $v_i(\sigma^t, I, a) - v_i(\sigma^t, I)$.
 $$
 \bar\sigma_i^T(I)(a) = \frac{\sum_t \pi_i^{\sigma^t}(I)\, \sigma_i^t(I)(a)}{\sum_t \pi_i^{\sigma^t}(I)}.
 $$
+
+Here $\pi_i^{\sigma^t}(I)$ is player $i$'s own reach of $I$ (section 3.2)
+under iteration $t$'s strategy, and $\sigma_i^t(I)(a)$ is the probability
+that strategy put on $a$. So each iteration's strategy at $I$ counts in
+proportion to how likely $i$ was to reach $I$ at the time.
 
 The folk theorem needs payoffs to be linear in the averaged object.
 Behavioral strategies, meaning per-infoset probabilities, are not: the
@@ -451,11 +538,15 @@ These are all handled in `solver.py` and commented there.
 5. **Pruning (not implemented, for clarity).** If $\pi_{-i}(h) = 0$, no regret
    below $h$ changes for player $i$, so that subtree can be skipped when
    updating $i$. Large solvers rely heavily on this, including in the
-   stronger form of *regret-based pruning*.
+   stronger form of *regret-based pruning*: temporarily skipping actions
+   whose regret is so negative that regret matching won't choose them for
+   many iterations.
 
 ### 4.6 Cost
 
-One vanilla iteration visits every history once (or once per player with
+**Vanilla CFR** means the original algorithm of section 4.3, with no
+sampling or other modifications. One vanilla iteration visits every history
+once (or once per player with
 alternating updates). Memory holds three or four floats per
 (infoset, action): regret sum, strategy sum, current strategy and pending
 regret. Kuhn has 12 infosets with 2 actions each, so this is tiny. A
@@ -467,9 +558,24 @@ regret. Kuhn has 12 infosets with 2 actions each, so this is tiny. A
 
 ### 5.1 Rules
 
+Poker terms used below:
+
+* The **ante** is a chip each player must put in before the deal. The antes
+  form the initial **pot**.
+* To **check** is to pass without betting. To **bet** is to add a chip to
+  the pot.
+* Facing a bet, a player must **call** (match it) or **fold** (give up and
+  lose the pot).
+* If nobody folds, there is a **showdown**: the cards are compared and the
+  higher card wins the pot.
+* A **raise** (betting more on top of a bet) is not allowed in Kuhn poker.
+
 Three cards (J < Q < K). Each player antes 1 and gets one card. Player 0
 acts first; there is one bet size of 1 and no raises. Encoding: `p` =
-check/fold, `b` = bet/call.
+check/fold, `b` = bet/call. An information set is labeled
+`<my card>:<betting so far>`. For example, `Q:pb` means "I hold the Queen, I
+checked, and my opponent bet", and `K:` means "I hold the King and I'm first
+to act".
 
 | History | Meaning | Payoff to P0 |
 |---|---|---|
@@ -484,7 +590,8 @@ tree is drawn in the docstring of `kuhn.py`.
 
 ### 5.2 The equilibrium family
 
-For any $\alpha \in [0, 1/3]$:
+For any $\alpha$ (alpha) between 0 and 1/3, the following is an equilibrium
+("w.p." means "with probability"; infoset labels as in section 5.1):
 
 | Infoset | Player 0 plays | | Infoset | Player 1 plays |
 |---|---|---|---|---|
@@ -499,14 +606,17 @@ Game value: $-1/18$ for player 0.
 
 The cards play the classic poker roles:
 
-* **King**: a value hand. It always calls. Player 0 sometimes *checks* it
-  (slow-plays) to induce a bluff from player 1's Jack.
-* **Queen**: a bluff-catcher. Betting it is pointless: worse hands fold and
-  better hands call. It decides whether to call based on how often the
-  opponent bluffs.
+* **King**: a **value hand**, one that bets hoping a worse hand will call.
+  It always calls. Player 0 sometimes *checks* it instead (**slow-playing**:
+  disguising a strong hand as a weak one) to induce a bluff from player 1's
+  Jack.
+* **Queen**: a **bluff-catcher**, a hand that beats only bluffs. Betting it
+  is pointless: worse hands fold and better hands call. It decides whether
+  to call based on how often the opponent bluffs.
 * **Jack**: never calls, because it can't beat anything. It is the natural
-  bluff: if it checks it loses the showdown anyway, so betting is the only
-  way to win.
+  **bluff**, a bet with a hand that can only win if the opponent folds. If
+  it checks it loses the showdown anyway, so betting is the only way to
+  win.
 
 ### 5.3 Where the fractions come from: indifference again
 
@@ -605,7 +715,8 @@ above at equal cost, e.g. alternating at $N$ vs. simultaneous at $2N$).
 Three changes to vanilla CFR:
 
 1. **Regret matching+**: after each iteration, clip cumulative regret at zero,
-   $R \leftarrow \max(R + r_t, 0)$. An action that was bad for a long time can
+   $R \leftarrow \max(R + r_t, 0)$, where $R$ is an action's cumulative
+   regret and $r_t$ its regret from iteration $t$ alone. An action that was bad for a long time can
    come back as soon as it becomes good, instead of first working off a large
    negative balance. The clipping has to happen once per iteration, after
    all histories have been added (see `_commit`).
@@ -613,14 +724,18 @@ Three changes to vanilla CFR:
    average, so later and better strategies count more (`_avg_weight`).
 3. **Alternating updates**: always on.
 
-The worst-case bound is unchanged, but in practice CFR+ is often orders of
+The worst-case bound (the $1/\sqrt{T}$ guarantee of section 4.2) is
+unchanged, but in practice CFR+ is often orders of
 magnitude faster. It was the algorithm used to essentially solve heads-up
 limit hold'em (Bowling et al., 2015). `--variant cfr+`.
 
 ### 6.3 Monte Carlo CFR (Lanctot et al., 2009)
 
-Instead of walking the whole tree, *sample* part of it and use
-importance-weighted, unbiased estimates of the counterfactual values:
+Instead of walking the whole tree, *sample* part of it. To keep the
+estimated counterfactual values unbiased (section 2.7), each sampled value is
+divided by the probability of having sampled it. Rarely sampled paths count
+for more when they do come up. This correction is called **importance
+weighting**. There are three main schemes:
 
 * **Chance sampling** (implemented here): sample one deal per iteration and
   walk all player actions below it. The chance probability $p$ and the
@@ -630,16 +745,26 @@ importance-weighted, unbiased estimates of the counterfactual values:
   but walk all of the updating player's actions. This is the workhorse for
   large games; Pluribus's blueprint used a variant of it.
 * **Outcome sampling**: sample a single path through the whole tree. It is
-  the cheapest per iteration, has the highest variance, and works online.
+  the cheapest per iteration and gives the noisiest estimates (highest
+  variance). It also works *online*, learning from games as they are
+  actually played.
 
 ### 6.4 Further variants
 
-* **Linear CFR / Discounted CFR (DCFR)** (Brown and Sandholm, 2019): discount
-  early iterations' regrets and averages by $t^\alpha$, $t^\beta$, $t^\gamma$
-  schedules. DCFR with $(\alpha, \beta, \gamma) = (1.5, 0, 2)$ is a strong
-  default.
-* **Predictive / optimistic CFR (PCFR+)**: use the last instantaneous regret
-  as a prediction of the next. Even faster on many games.
+* **Linear CFR / Discounted CFR (DCFR)** (Brown and Sandholm, 2019): make
+  early iterations, which were based on poor strategies, gradually fade.
+  Linear CFR weights iteration $t$'s regrets and strategy by $t$. DCFR, at
+  each iteration $t$:
+  * multiplies accumulated positive regrets by $t^\alpha / (t^\alpha + 1)$,
+  * multiplies accumulated negative regrets by $t^\beta / (t^\beta + 1)$,
+  * and multiplies the strategy sum by $(t / (t+1))^\gamma$.
+
+  $(\alpha, \beta, \gamma) = (1.5, 0, 2)$ is a strong default. (These
+  $\alpha$, $\beta$, $\gamma$ are DCFR's own tuning parameters, unrelated to
+  Kuhn's $\alpha$.)
+* **Predictive / optimistic CFR (PCFR+)**: treat the last iteration's
+  regret as a prediction of the next one's, and act on it one step early.
+  Even faster on many games.
 * **Deep CFR** (Brown et al., 2019): replace the regret and strategy tables
   with neural networks trained on sampled regrets, so similar infosets share
   information without hand-made abstraction.
@@ -658,12 +783,21 @@ lines.
 | Heads-up limit hold'em | ~3 × 10¹⁴ |
 | Heads-up no-limit hold'em | ~10¹⁶⁰ decision points |
 
+"Heads-up" means two players. In *limit* poker bets come in fixed sizes; in
+*no-limit* a player may bet any amount up to their whole stack. Leduc
+hold'em is a slightly larger research toy: 6 cards, two betting rounds and a
+shared card. For no-limit, the commonly quoted figure counts *decision
+points* (histories where a player acts) rather than information sets. Either
+way it is far beyond anything that could be stored.
+
 The CFR loop in `solver.py` is the same one used at the top of this table.
 What changes is how the game is represented and how much of it is visited:
 
 1. **Abstraction.** *Card abstraction* groups strategically similar hands
    into buckets, e.g. by equity distribution, and merges suit-isomorphic
-   hands. *Action abstraction* allows only a few bet sizes. CFR solves the
+   hands. A hand's **equity** is its probability of winning at showdown.
+   Two hands are **suit-isomorphic** if they differ only by relabeling suits:
+   before any shared cards are dealt, A♠K♠ and A♥K♥ play identically. *Action abstraction* allows only a few bet sizes. CFR solves the
    abstract game; at play time, opponents' off-tree bets are mapped
    ("translated") onto the nearest abstract actions. In this repo's terms, an
    abstraction is a coarser `infoset_key` plus fewer `legal_actions`.
@@ -697,7 +831,10 @@ What changes is how the game is represented and how much of it is visited:
 
 5. **Evaluation.** Exact exploitability needs a full best-response walk,
    which is trivial here but enormous for no-limit. Researchers use
-   approximations such as *local best response* (LBR).
+   approximations such as *local best response* (LBR). At each decision,
+   LBR picks the action that looks best against the opponent's range,
+   assuming the rest of the hand is played passively (checking or calling).
+   The result is a cheap lower bound on exploitability.
 
 6. **More than two players.** The guarantees in sections 2.3 and 4.2 are for
    two-player zero-sum games. With three or more players, CFR still
@@ -769,6 +906,9 @@ What changes is how the game is represented and how much of it is visited:
   poker is solved.* Science, 2015.
 * M. Moravčík et al. *DeepStack: Expert-level artificial intelligence in
   heads-up no-limit poker.* Science, 2017.
+* M. Lanctot, V. Zambaldi, A. Gruslys, A. Lazaridou, K. Tuyls, J. Pérolat,
+  D. Silver and T. Graepel. *A unified game-theoretic approach to multiagent
+  reinforcement learning.* NeurIPS 2017. (NashConv.)
 * N. Brown and T. Sandholm. *Superhuman AI for heads-up no-limit poker:
   Libratus beats top professionals.* Science, 2018.
 * N. Brown and T. Sandholm. *Solving imperfect-information games via
